@@ -10,7 +10,17 @@ objs/
 
 # Executables
 test_runner
+test_sealib
+test_arena
+test_printf
+test_gnl
+test_malloc
+test_regression
+benchmark
 a.out
+
+# Dependency files from -MMD
+*.d
 
 # Debug files
 *.dSYM/

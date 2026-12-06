@@ -83,7 +83,7 @@ static bool sgl_prepare_read(t_stash *s)
 
     if (s->start > 0 && (s->cap - data_len) >= BUFFER_SIZE)
     {
-        memmove(s->buf, s->buf + s->start, data_len);
+        sea_memmove(s->buf, s->buf + s->start, data_len);
         s->start = 0;
         s->end = data_len;
         return (true);
@@ -122,7 +122,7 @@ char *sea_get_line(int fd)
     {
         if (st[fd].end > st[fd].start)
         {
-            nl_ptr = memchr(st[fd].buf + st[fd].start, '\n', st[fd].end - st[fd].start);
+            nl_ptr = sea_memchr(st[fd].buf + st[fd].start, '\n', st[fd].end - st[fd].start);
             if (nl_ptr)
             {
 

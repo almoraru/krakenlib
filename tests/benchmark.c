@@ -408,6 +408,57 @@ static void bench_malloc(size_t size)
 		size, kns, lns, lns / kns);
 }
 
+static void bench_gnl(void)
+{
+	const char *path = "/tmp/kraken_gnl_bench.txt";
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	char line[256];
+	unsigned int seed = 42;
+	for (int i = 0; i < 200000; i++) {
+		int len = 10 + rand_r(&seed) % 190;
+		for (int j = 0; j < len; j++)
+			line[j] = 'a' + rand_r(&seed) % 26;
+		line[len] = '\n';
+		if (write(fd, line, len + 1) < 0)
+			break;
+	}
+	close(fd);
+
+	double t0, t1;
+	size_t total_lines = 0, total_bytes = 0;
+	/* kraken */
+	fd = open(path, O_RDONLY);
+	t0 = get_time();
+	char *l;
+	while ((l = sea_get_line(fd)) != NULL) {
+		total_lines++;
+		total_bytes += strlen(l) + 1;
+		free(l);
+	}
+	t1 = get_time();
+	close(fd);
+	double kns = (t1 - t0) / total_lines * 1e9;
+	/* libc getline */
+	fd = open(path, O_RDONLY);
+	t0 = get_time();
+	FILE *f = fdopen(fd, "r");
+	char *gbuf = NULL;
+	size_t gcap = 0;
+	ssize_t glen;
+	size_t glines = 0;
+	while ((glen = getline(&gbuf, &gcap, f)) > 0)
+		glines++;
+	free(gbuf);
+	fclose(f);
+	t1 = get_time();
+	double lns = (t1 - t0) / glines * 1e9;
+	printf("\nsea_get_line (%zu lines, %.1f MB)\n", total_lines,
+		total_bytes / 1e6);
+	printf("  kraken %8.2f ns/line | libc getline %8.2f ns/line | speedup %6.2fx\n",
+		kns, lns, lns / kns);
+	unlink(path);
+}
+
 int main(void)
 {
 	printf("\n🐙 ============================================== 🐙\n");
@@ -427,6 +478,7 @@ int main(void)
 
 	printf("\nModules:\n");
 	bench_printf();
+	bench_gnl();
 	bench_malloc(16);
 	bench_malloc(512);
 	bench_malloc(4096);
