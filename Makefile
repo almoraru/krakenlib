@@ -2,7 +2,7 @@
 #                                                                              #
 #                        ______                                                #
 #                     .-"      "-.                                             #
-#                    /            \                                            #
+#                    /            \                                          #
 #        _          |              |          _                                #
 #       ( \         |,  .-.  .-.  ,|         / )                               #
 #        > "=._     | )(__/  \__)( |     _.=" <                                #
@@ -10,98 +10,130 @@
 #              "=._ (_     ^^     _)"_.="                                      #
 #                  "=\__|IIIIII|__/="                                          #
 #                 _.="| \IIIIII/ |"=._                                         #
-#       _     _.="_.="\          /"=._"=._     _                               #
+#       _     _.="_.="\          /"=._"=._     _                              #
 #      ( \_.="_.="     `--------`     "=._"=._/ )                              #
 #       > _.="                            "=._ <                               #
 #      (_/                                    \_)                              #
 #                                                                              #
 #      Filename: Makefile                                                      #
 #      By: espadara <espadara@pirate.capn.gg>                                  #
-#      Created: 2025/11/12 23:58:25 by espadara                                #
-#      Updated: 2025/11/23 17:41:19 by espadara                                #
 #                                                                              #
 # ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;; #
+#
+# 🐙 KRAKENLIB BUILD SYSTEM — HOW IT WORKS 🐙
+#
+#   The library is split into four modules under srcs/:
+#
+#     srcs/core/    ⚓ sea_* string / memory / list / arena utilities (the SIMD core)
+#     srcs/printf/  🖨️  sea_printf — buffered formatted output
+#     srcs/gnl/     📖 sea_get_line — buffered line reader
+#     srcs/malloc/  💾 sea_malloc/free/realloc/calloc — slab + tcache allocator
+#
+#   Build pipeline (what `make` does):
+#
+#     srcs/**/*.c  ──►  objs/**/*.o  ──►  krakenlib.a   (static library, default)
+#                          │                    libkraken.so (via `make shared`)
+#                          ▼
+#              each .c compiles with $(FLAGS) and -I includes,
+#              and emits a .d dependency file (-MMD -MP) so header edits
+#              trigger the right recompiles automatically.
+#
+#   Tests live in tests/ and link against krakenlib.a. Each test-xxx target
+#   builds one test binary from its .c file and runs it. test-all runs every
+#   module test plus the assertion-based regression suite (test_regression),
+#   which is the gate for any change to the hot paths.
+#
+#   Quick reference:  make help
+#
+# ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;; #
 
+# ============================================================================ #
+#                              CONFIGURATION                                   #
+# ============================================================================ #
 
-# 🐙 KRAKENLIB - The Unified Pirate Library 🐙
-CC = gcc
+# 🐙 Compiler and tools
+CC      = gcc
+AR      = ar rcs
+RM      = rm -rf
+
+# ⚓ Flags explained:
+#   -Wall -Wextra -Werror  all warnings on, warnings are fatal (clean code only)
+#   -O3 -march=native       max optimization, tuned for the build machine's CPU
+#   -msse2                 baseline SIMD level (AVX2 is added at runtime via
+#                          target_clones in the hot functions)
+#   -fPIC                  position-independent code (needed for the .so)
+#   -g                     debug symbols
+#   -MMD -MP               auto-generate .d dependency files (see -include below)
 FLAGS = -Wall -Wextra -Werror -O3 -march=native -msse2 -fPIC -g -MMD -MP
-AR = ar rcs
-RM = rm -rf
 
-# Project
-NAME = krakenlib.a
-NAME_SO = libkraken.so
+# 📦 What we produce
+NAME     = krakenlib.a     # static library (default target)
+NAME_SO  = libkraken.so    # shared library (make shared)
 
-# Directories
+# 📂 Layout
 SRCS_PATH = srcs/
-OBJ_PATH = objs/
-INC = -I ./includes
-TEST_DIR = tests/
+OBJ_PATH  = objs/
+INC       = -I ./includes
+TEST_DIR  = tests/
 
-# Colors
-GREEN = \033[0;32m
-BLUE = \033[0;34m
-CYAN = \033[0;36m
-YELLOW = \033[0;33m
-RED = \033[0;31m
+# 🎨 Terminal colors for the pirate-grade output
+GREEN   = \033[0;32m
+BLUE    = \033[0;34m
+CYAN    = \033[0;36m
+YELLOW  = \033[0;33m
+RED     = \033[0;31m
 MAGENTA = \033[0;35m
-NC = \033[0m
+NC      = \033[0m
 
 # ============================================================================ #
-#                               SOURCE FILES                                   #
+#                          SOURCES (auto-discovered)                           #
 # ============================================================================ #
+# Every module is just a wildcard over its directory — drop a .c file into
+# srcs/<module>/ and it is built automatically. No lists to maintain.
 
-# Core Module
-CORE_DIR = core/
-CORE_SRCS = $(wildcard $(SRCS_PATH)$(CORE_DIR)*.c)
+CORE_SRCS    = $(wildcard $(SRCS_PATH)core/*.c)
+PRINTF_SRCS  = $(wildcard $(SRCS_PATH)printf/*.c)
+GNL_SRCS     = $(wildcard $(SRCS_PATH)gnl/*.c)
+MALLOC_SRCS  = $(wildcard $(SRCS_PATH)malloc/*.c)
 
-# Printf Module
-PRINTF_DIR = printf/
-PRINTF_SRCS = $(wildcard $(SRCS_PATH)$(PRINTF_DIR)*.c)
-
-# Get Next Line Module
-GNL_DIR = gnl/
-GNL_SRCS = $(wildcard $(SRCS_PATH)$(GNL_DIR)*.c)
-
-# Malloc Module
-MALLOC_DIR = malloc/
-MALLOC_SRCS = $(wildcard $(SRCS_PATH)$(MALLOC_DIR)*.c)
-
-# Combined sources
 ALL_SRCS = $(CORE_SRCS) $(PRINTF_SRCS) $(GNL_SRCS) $(MALLOC_SRCS)
+# Mirror the srcs/ tree into objs/:  srcs/core/sea_strlen.c -> objs/core/sea_strlen.o
 ALL_OBJS = $(patsubst $(SRCS_PATH)%.c,$(OBJ_PATH)%.o,$(ALL_SRCS))
 
 # ============================================================================ #
-#                                TEST FILES                                    #
+#                          TESTS                                               #
 # ============================================================================ #
+# One test binary per module, plus test_runner (quick smoke test) and
+# test_regression (the assertion suite guarding the hot paths).
 
-TEST_SEALIB = $(TEST_DIR)test_sealib.c
-TEST_ARENA = $(TEST_DIR)test_arena.c
-TEST_PRINTF = $(TEST_DIR)test_printf.c
-TEST_GNL = $(TEST_DIR)test_gnl.c
-TEST_MALLOC = $(TEST_DIR)test_malloc.c
-TEST_ALL = $(TEST_DIR)test_all.c
+TEST_SEALIB     = $(TEST_DIR)test_sealib.c
+TEST_ARENA      = $(TEST_DIR)test_arena.c
+TEST_PRINTF     = $(TEST_DIR)test_printf.c
+TEST_GNL        = $(TEST_DIR)test_gnl.c
+TEST_MALLOC     = $(TEST_DIR)test_malloc.c
+TEST_ALL        = $(TEST_DIR)test_all.c
 TEST_REGRESSION = $(TEST_DIR)test_regression.c
-BENCHMARK_SRC = $(TEST_DIR)benchmark.c
 
-# Test executables
-TEST_SEALIB_BIN = test_sealib
-TEST_ARENA_BIN = test_arena
-TEST_PRINTF_BIN = test_printf
-TEST_GNL_BIN = test_gnl
-TEST_MALLOC_BIN = test_malloc
-TEST_ALL_BIN = test_runner
+TEST_SEALIB_BIN     = test_sealib
+TEST_ARENA_BIN      = test_arena
+TEST_PRINTF_BIN     = test_printf
+TEST_GNL_BIN        = test_gnl
+TEST_MALLOC_BIN     = test_malloc
+TEST_ALL_BIN        = test_runner
 TEST_REGRESSION_BIN = test_regression
-BENCHMARK_BIN = benchmark
+
+# Libraries the tests link against: -lbsd (strlcpy/strlcat), -lm, -lpthread
+TEST_LIBS = -lbsd -lm -lpthread
 
 # ============================================================================ #
-#                                   RULES                                      #
+#                          BUILD RULES                                         #
 # ============================================================================ #
 
+# Default target: print the banner, then build the static library
 all: banner $(NAME)
 	@echo -e "$(GREEN)⚓ Krakenlib is ready to unleash! 🐙$(NC)"
 
+# 🐙 The kraken banner
 banner:
 	@echo -e "$(CYAN)"
 	@echo -e "                       ______"
@@ -123,49 +155,57 @@ banner:
 	@echo -e "       \"Release the Kraken!\""
 	@echo -e "$(NC)"
 
+# 📚 Archive all objects into the static library
 $(NAME): $(ALL_OBJS)
 	@echo -e "$(MAGENTA)📚 Archiving krakenlib...$(NC)"
 	@$(AR) $(NAME) $(ALL_OBJS)
 	@echo -e "$(GREEN)✅ Static library '$(NAME)' created!$(NC)"
 
+# 🔗 Link all objects into the shared library
 $(NAME_SO): $(ALL_OBJS)
 	@echo -e "$(MAGENTA)🔗 Creating shared library...$(NC)"
 	@$(CC) -shared -o $(NAME_SO) $(ALL_OBJS) -lm -lpthread
 	@echo -e "$(GREEN)✅ Shared library '$(NAME_SO)' created!$(NC)"
 
+# ⚡ Pattern rule: one .o per .c, mirroring the directory tree into objs/
 $(OBJ_PATH)%.o: $(SRCS_PATH)%.c
 	@mkdir -p $(dir $@)
 	@echo -e "$(YELLOW)⚡ Compiling: $(notdir $<)$(NC)"
 	@$(CC) $(FLAGS) $(INC) -c $< -o $@
 
+# 📎 Pull in the auto-generated .d files so editing a header rebuilds
+#    every object that includes it (this is what -MMD -MP is for)
 -include $(ALL_OBJS:.o=.d)
 
 shared: $(NAME_SO)
 
+# 🧹 Housekeeping
 clean:
 	@$(RM) $(OBJ_PATH)
 	@echo -e "$(RED)🗑️  Object files cleaned.$(NC)"
 
 fclean: clean
 	@$(RM) $(NAME) $(NAME_SO)
-	@$(RM) $(TEST_SEALIB_BIN) $(TEST_ARENA_BIN) $(TEST_PRINTF_BIN) $(TEST_GNL_BIN) $(TEST_MALLOC_BIN) $(TEST_ALL_BIN) $(TEST_REGRESSION_BIN) $(BENCHMARK_BIN)
+	@$(RM) $(TEST_SEALIB_BIN) $(TEST_ARENA_BIN) $(TEST_PRINTF_BIN) $(TEST_GNL_BIN) $(TEST_MALLOC_BIN) $(TEST_ALL_BIN) $(TEST_REGRESSION_BIN)
 	@echo -e "$(RED)🗑️  All build artifacts removed.$(NC)"
 
 re: fclean all
 
 # ============================================================================ #
-#                              TEST TARGETS                                    #
+#                          TEST TARGETS                                        #
 # ============================================================================ #
+# Pattern: each test-xxx target compiles its tests/*.c against krakenlib.a
+# and runs the resulting binary. A failing test exits non-zero and stops make.
 
-# Quick test - runs the main test suite
+# Quick smoke test
 test: all
 	@echo -e "$(BLUE)🧪 Compiling quick test suite...$(NC)"
-	@$(CC) $(FLAGS) $(INC) $(TEST_ALL) $(NAME) -lbsd -lm -lpthread -o $(TEST_ALL_BIN)
+	@$(CC) $(FLAGS) $(INC) $(TEST_ALL) $(NAME) $(TEST_LIBS) -o $(TEST_ALL_BIN)
 	@echo -e "$(GREEN)▶️  Running quick tests...$(NC)"
 	@./$(TEST_ALL_BIN)
 	@echo -e "$(GREEN)✅ Quick tests complete!$(NC)"
 
-# Full test suite - compiles and runs ALL tests
+# Full suite: every module test + the regression suite
 test-all: all test-sealib test-arena test-printf test-gnl test-malloc test-regression
 	@echo -e "$(GREEN)"
 	@echo -e "🐙 ============================================== 🐙"
@@ -174,7 +214,6 @@ test-all: all test-sealib test-arena test-printf test-gnl test-malloc test-regre
 	@echo -e "🐙 ============================================== 🐙"
 	@echo -e "$(NC)"
 
-# Individual test targets
 test-sealib: all
 	@echo -e "$(BLUE)🔧 Testing Core Module (sealib)...$(NC)"
 	@$(CC) $(FLAGS) $(INC) $(TEST_SEALIB) $(NAME) -lbsd -lm -o $(TEST_SEALIB_BIN)
@@ -205,50 +244,47 @@ test-gnl: all
 
 test-malloc: all
 	@echo -e "$(BLUE)💾 Testing Malloc Module...$(NC)"
-	@$(CC) $(FLAGS) $(INC) $(TEST_MALLOC) $(NAME) -lbsd -lm -lpthread -o $(TEST_MALLOC_BIN)
+	@$(CC) $(FLAGS) $(INC) $(TEST_MALLOC) $(NAME) $(TEST_LIBS) -o $(TEST_MALLOC_BIN)
 	@./$(TEST_MALLOC_BIN)
 	@echo -e "$(GREEN)✅ Malloc module tests passed!$(NC)"
 	@echo ""
 
+# 🛡️ Assertion-based regression suite — the gate for hot-path changes
 test-regression: all
 	@echo -e "$(BLUE)🛡️  Running regression suite...$(NC)"
-	@$(CC) $(FLAGS) $(INC) $(TEST_REGRESSION) $(NAME) -lbsd -lm -lpthread -o $(TEST_REGRESSION_BIN)
+	@$(CC) $(FLAGS) $(INC) $(TEST_REGRESSION) $(NAME) $(TEST_LIBS) -o $(TEST_REGRESSION_BIN)
 	@./$(TEST_REGRESSION_BIN)
 	@echo -e "$(GREEN)✅ Regression suite passed!$(NC)"
 
+# ============================================================================ #
+#                          HELP                                                #
+# ============================================================================ #
 
-benchmark: all
-	@echo -e "$(BLUE)⚡ Building Benchmark Suite...$(NC)"
-	@$(CC) $(FLAGS) -O3 $(INC) $(BENCHMARK_SRC) $(NAME) -lbsd -lm -o $(BENCHMARK_BIN)
-	@echo -e "$(GREEN)✅ Benchmark built!$(NC)"
-	@echo -e "$(YELLOW)Run with: ./$(BENCHMARK_BIN)$(NC)"
-	@echo ""
-
-run-benchmark: benchmark
-	@echo -e "$(BLUE)⚡ Running Benchmarks...$(NC)"
-	@./$(BENCHMARK_BIN)
-
-# Help target
 help:
 	@echo -e "$(CYAN)🐙 KRAKENLIB MAKEFILE HELP 🐙$(NC)"
 	@echo -e ""
-	@echo -e "$(YELLOW)Main targets:$(NC)"
-	@echo -e "  make              - Build the library"
-	@echo -e "  make shared       - Build shared library (.so)"
-	@echo -e "  make clean        - Remove object files"
-	@echo -e "  make fclean       - Remove all build artifacts"
-	@echo -e "  make re           - Rebuild from scratch"
+	@echo -e "$(YELLOW)Build:$(NC)"
+	@echo -e "  make              - Build krakenlib.a (static library)"
+	@echo -e "  make shared       - Build libkraken.so (shared library)"
+	@echo -e "  make clean        - Remove object files (objs/)"
+	@echo -e "  make fclean       - Remove libraries and test binaries too"
+	@echo -e "  make re           - fclean + all (full rebuild)"
 	@echo -e ""
-	@echo -e "$(YELLOW)Test targets:$(NC)"
-	@echo -e "  make test         - Run quick test suite"
-	@echo -e "  make test-all     - Run ALL module tests + regression suite"
-	@echo -e "  make test-regression - Run assertion-based regression suite only"
-	@echo -e "  make test-sealib  - Test core utilities"
-	@echo -e "  make test-arena   - Test arena allocator"
-	@echo -e "  make test-printf  - Test printf module"
-	@echo -e "  make test-gnl     - Test get_next_line"
-	@echo -e "  make test-malloc  - Test malloc module"
+	@echo -e "$(YELLOW)Test:$(NC)"
+	@echo -e "  make test         - Quick smoke test"
+	@echo -e "  make test-all     - All module tests + regression suite"
+	@echo -e "  make test-regression - Assertion suite only (hot-path gate)"
+	@echo -e "  make test-sealib  - Core utilities (string/memory/list/arena)"
+	@echo -e "  make test-arena   - Arena allocator"
+	@echo -e "  make test-printf  - sea_printf"
+	@echo -e "  make test-gnl     - sea_get_line"
+	@echo -e "  make test-malloc  - sea_malloc/free/realloc/calloc"
+	@echo -e ""
+	@echo -e "$(YELLOW)How it works:$(NC)"
+	@echo -e "  srcs/<module>/*.c -> objs/<module>/*.o -> krakenlib.a"
+	@echo -e "  New .c file in a module dir is picked up automatically."
+	@echo -e "  Header edits rebuild dependents via auto-generated .d files."
 	@echo -e ""
 	@echo -e "$(CYAN)⚓ Release the Kraken! ⚓$(NC)"
 
-.PHONY: all clean fclean re test test-all test-sealib test-arena test-printf test-gnl test-malloc test-regression shared banner help benchmark run-benchmark
+.PHONY: all clean fclean re test test-all test-sealib test-arena test-printf test-gnl test-malloc test-regression shared banner help
