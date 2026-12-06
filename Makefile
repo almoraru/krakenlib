@@ -24,7 +24,7 @@
 #
 #   The library is split into four modules under srcs/:
 #
-#     srcs/core/    ⚓ sea_* string / memory / list / arena utilities (the SIMD core)
+#     srcs/core/    ⚓ sea_* string / memory / list / arena utilities
 #     srcs/printf/  🖨️  sea_printf — buffered formatted output
 #     srcs/gnl/     📖 sea_get_line — buffered line reader
 #     srcs/malloc/  💾 sea_malloc/free/realloc/calloc — slab + tcache allocator
@@ -41,7 +41,7 @@
 #   Tests live in tests/ and link against krakenlib.a. Each test-xxx target
 #   builds one test binary from its .c file and runs it. test-all runs every
 #   module test plus the assertion-based regression suite (test_regression),
-#   which is the gate for any change to the hot paths.
+#   which checks every function against expected results.
 #
 #   Quick reference:  make help
 #
@@ -59,8 +59,7 @@ RM      = rm -rf
 # ⚓ Flags explained:
 #   -Wall -Wextra -Werror  all warnings on, warnings are fatal (clean code only)
 #   -O3 -march=native       max optimization, tuned for the build machine's CPU
-#   -msse2                 baseline SIMD level (AVX2 is added at runtime via
-#                          target_clones in the hot functions)
+#   -msse2                 baseline x86-64 SIMD level
 #   -fPIC                  position-independent code (needed for the .so)
 #   -g                     debug symbols
 #   -MMD -MP               auto-generate .d dependency files (see -include below)
@@ -104,7 +103,7 @@ ALL_OBJS = $(patsubst $(SRCS_PATH)%.c,$(OBJ_PATH)%.o,$(ALL_SRCS))
 #                          TESTS                                               #
 # ============================================================================ #
 # One test binary per module, plus test_runner (quick smoke test) and
-# test_regression (the assertion suite guarding the hot paths).
+# test_regression (the assertion suite checking every function).
 
 TEST_SEALIB     = $(TEST_DIR)test_sealib.c
 TEST_ARENA      = $(TEST_DIR)test_arena.c
@@ -186,7 +185,7 @@ clean:
 
 fclean: clean
 	@$(RM) $(NAME) $(NAME_SO)
-	@$(RM) $(TEST_SEALIB_BIN) $(TEST_ARENA_BIN) $(TEST_PRINTF_BIN) $(TEST_GNL_BIN) $(TEST_MALLOC_BIN) $(TEST_ALL_BIN) $(TEST_REGRESSION_BIN)
+	@$(RM) $(TEST_SEALIB_BIN) $(TEST_ARENA_BIN) $(TEST_PRINTF_BIN) $(TEST_GNL_BIN) $(TEST_MALLOC_BIN) $(TEST_ALL_BIN) $(TEST_REGRESSION_BIN) $(DEMO_BIN)
 	@echo -e "$(RED)🗑️  All build artifacts removed.$(NC)"
 
 re: fclean all
@@ -204,6 +203,14 @@ test: all
 	@echo -e "$(GREEN)▶️  Running quick tests...$(NC)"
 	@./$(TEST_ALL_BIN)
 	@echo -e "$(GREEN)✅ Quick tests complete!$(NC)"
+
+# 🎭 Demo: build and run tests/demo.c — shows off the functions working
+DEMO_SRC = $(TEST_DIR)demo.c
+DEMO_BIN = demo
+demo: all
+	@echo -e "$(BLUE)🎭 Compiling the kraken demo...$(NC)"
+	@$(CC) $(FLAGS) $(INC) $(DEMO_SRC) $(NAME) $(TEST_LIBS) -o $(DEMO_BIN)
+	@./$(DEMO_BIN)
 
 # Full suite: every module test + the regression suite
 test-all: all test-sealib test-arena test-printf test-gnl test-malloc test-regression
@@ -249,7 +256,7 @@ test-malloc: all
 	@echo -e "$(GREEN)✅ Malloc module tests passed!$(NC)"
 	@echo ""
 
-# 🛡️ Assertion-based regression suite — the gate for hot-path changes
+# 🛡️ Assertion-based regression suite — checks every function's result
 test-regression: all
 	@echo -e "$(BLUE)🛡️  Running regression suite...$(NC)"
 	@$(CC) $(FLAGS) $(INC) $(TEST_REGRESSION) $(NAME) $(TEST_LIBS) -o $(TEST_REGRESSION_BIN)
@@ -271,9 +278,10 @@ help:
 	@echo -e "  make re           - fclean + all (full rebuild)"
 	@echo -e ""
 	@echo -e "$(YELLOW)Test:$(NC)"
+	@echo -e "  make demo         - Show off all the functions working (prints results)"
 	@echo -e "  make test         - Quick smoke test"
 	@echo -e "  make test-all     - All module tests + regression suite"
-	@echo -e "  make test-regression - Assertion suite only (hot-path gate)"
+	@echo -e "  make test-regression - Assertion suite only"
 	@echo -e "  make test-sealib  - Core utilities (string/memory/list/arena)"
 	@echo -e "  make test-arena   - Arena allocator"
 	@echo -e "  make test-printf  - sea_printf"
@@ -287,4 +295,4 @@ help:
 	@echo -e ""
 	@echo -e "$(CYAN)⚓ Release the Kraken! ⚓$(NC)"
 
-.PHONY: all clean fclean re test test-all test-sealib test-arena test-printf test-gnl test-malloc test-regression shared banner help
+.PHONY: all clean fclean re test demo test-all test-sealib test-arena test-printf test-gnl test-malloc test-regression shared banner help
