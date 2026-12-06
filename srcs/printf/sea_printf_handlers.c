@@ -76,11 +76,11 @@ void	sea_handle_pointer(t_sea_state *state)
       return ;
 	}
   s = sea_utoa_base_buf(state, p, "0123456789abcdef");
-  len = sea_strlen(s) + 2;
+  len = state->conv_pos + 2;
   if (!(state->flags.bits & FLAG_MINUS))
       sea_handle_width(state, len, 0);
   sea_putstr_buf(state, "0x", 2);
-  sea_putstr_buf(state, s, sea_strlen(s));
+  sea_putstr_buf(state, s, state->conv_pos);
   if (state->flags.bits & FLAG_MINUS)
       sea_handle_width(state, len, 0);
 }
@@ -114,7 +114,7 @@ void	sea_handle_int(t_sea_state *state)
 
 	is_neg = (n < 0);
 	s = sea_itoa_buf(state, n);
-	len = sea_strlen(s);
+	len = state->conv_pos;
 	if (n == 0 && (state->flags.bits & FLAG_HAS_PRECISION)
 		&& state->flags.precision == 0)
 		len = 0;
@@ -173,7 +173,7 @@ void	sea_handle_unsigned(t_sea_state *state)
     else n = va_arg(state->args, unsigned int);
 
 	s = sea_utoa_base_buf(state, n, "0123456789");
-	len = sea_strlen(s);
+	len = state->conv_pos;
 	if (n == 0 && (state->flags.bits & FLAG_HAS_PRECISION)
 		&& state->flags.precision == 0)
 		len = 0;
@@ -215,7 +215,7 @@ void	sea_handle_hex(t_sea_state *state, int is_upper)
 	else
 		base = "0123456789abcdef";
 	s = sea_utoa_base_buf(state, n, base);
-	len = sea_strlen(s);
+	len = state->conv_pos;
 	if (n == 0 && (state->flags.bits & FLAG_HAS_PRECISION)
 		&& state->flags.precision == 0)
 		len = 0;

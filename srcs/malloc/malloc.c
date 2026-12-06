@@ -1,25 +1,5 @@
 /* ************************************************************************** */
-/*                                                                            */
-/*                        ______                                              */
-/*                     .-"      "-.                                           */
-/*                    /            \                                          */
-/*        _          |              |          _                              */
-/*       ( \         |,  .-.  .-.  ,|         / )                             */
-/*        > "=._     | )(__/  \__)( |     _.=" <                              */
-/*       (_/"=._"=._ |/     /\     \| _.="_.="\_)                             */
-/*              "=._ (_     ^^     _)"_.="                                    */
-/*                  "=\__|IIIIII|__/="                                        */
-/*                 _.="| \IIIIII/ |"=._                                       */
-/*       _     _.="_.="\          /"=._"=._     _                             */
-/*      ( \_.="_.="     `--------`     "=._"=._/ )                            */
-/*       > _.="                            "=._ <                             */
-/*      (_/                                    \_)                            */
-/*                                                                            */
-/*      Filename: malloc.c                                                    */
-/*      By: espadara <espadara@pirate.capn.gg>                                */
-/*      Created: 2025/11/11 22:36:00 by espadara                              */
-/*      Updated: 2025/11/23 17:51:05 by espadara                              */
-/*                                                                            */
+/*  malloc.c — slab allocator: tcache fast path, zone-aligned slabs, bitmap   */
 /* ************************************************************************** */
 
 #include "sea_malloc.h"
@@ -33,12 +13,13 @@ static inline int get_class_index(size_t size)
   if (size == 0)
     return (0);
   // Size 1-16 -> index 0 | size 17-32 -> index 1 etc.
-  return ((size -1) / MIN_ALIGNMENT);
+  return ((size - 1) / MIN_ALIGNMENT);
 }
 
 static t_slab *init_new_slab(int type, int class_index, size_t block_size)
 {
   t_slab *slab;
+  t_slab *base;
   size_t zone_size;
   size_t available_bytes;
   t_slab **head;
@@ -54,10 +35,14 @@ static t_slab *init_new_slab(int type, int class_index, size_t block_size)
      head = &g_heap.small[class_index];
    }
 
-  slab = mmap(NULL, zone_size, PROT_READ | PROT_WRITE,
+  /* Over-allocate and align to ZONE_ALIGN so any block pointer can be
+  ** mapped back to its slab with a single mask. Pages are lazy, the
+  ** alignment slack costs nothing until touched. */
+  base = mmap(NULL, zone_size + ZONE_ALIGN, PROT_READ | PROT_WRITE,
               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (slab == MAP_FAILED)
+  if (base == MAP_FAILED)
     return (NULL);
+  slab = (t_slab *)(((uintptr_t)base + ZONE_ALIGN - 1) & ~(uintptr_t)(ZONE_ALIGN - 1));
 
   slab->block_size = block_size;
   available_bytes = zone_size - sizeof(t_slab);
@@ -68,6 +53,10 @@ static t_slab *init_new_slab(int type, int class_index, size_t block_size)
 
   slab->free_count = slab->total_blocks;
   slab->prev = NULL;
+  slab->magic = SLAB_MAGIC;
+  slab->zone_size = zone_size;
+  slab->map_base = base;
+  slab->map_len = zone_size + ZONE_ALIGN;
 
   // Insert to the front of Global Heap
   slab->next = *head;
@@ -102,13 +91,6 @@ static void *alloc_from_slab(t_slab *slab)
           //Adress = slab_start + header_size + (block_index * block_size)
           global_pos =  (i * 64) + bit_pos;
 
-          /* [ SLAB HEADER ] [ BLOCK 0 ] [ BLOCK 1 ] [ BLOCK 2 ] [ BLOCK 3 ] ...
-          ** ^               ^           ^           ^
-          ** |               |           |           |
-          ** Start (slab)    |           |           Target (Block 2)
-          **                 |           |
-          **                 End of Header
-          */
           return ((void *) ((char *)slab +
                             sizeof(t_slab) + (global_pos * slab->block_size)));
         }
@@ -168,6 +150,7 @@ static void *allocate_large(size_t size)
           if (cache->next)
             cache->next->prev = cache->prev;
           g_heap.cache_count--;
+          g_heap.cache_bytes -= cache->map_len;
           // Add to active large list
           cache->next = g_heap.large;
           cache->prev = NULL;
@@ -178,22 +161,28 @@ static void *allocate_large(size_t size)
         }
       cache = cache->next;
     }
-  
+
   total_size = size + sizeof(t_slab);
 
   total_size = (total_size + (PAGE_SIZE - 1)) & ~(PAGE_SIZE - 1);
 
-    slab = mmap(NULL, total_size, PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (slab == MAP_FAILED)
-      {
-        sea_printf("Failed to allocate large block");
-        return (NULL);
-      }
+  /* Page-aligned exact-size mapping: the slab header sits right before
+  ** the returned pointer, so free can find it with ptr - sizeof(t_slab). */
+  slab = mmap(NULL, total_size, PROT_READ | PROT_WRITE,
+              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (slab == MAP_FAILED)
+    {
+      sea_printf("Failed to allocate large block");
+      return (NULL);
+    }
+  slab->map_base = slab;
+  slab->map_len = total_size;
 
     slab->block_size = size;
     slab->total_blocks = 1;
     slab->free_count = 0;
+    slab->magic = SLAB_MAGIC;
+    slab->zone_size = 0;
 
     slab->next = g_heap.large;
     slab->prev = NULL;
@@ -209,9 +198,25 @@ __attribute__((visibility("default")))
 void *sea_malloc(size_t size)
 {
   void *ptr;
+  int bin;
 
   if (size == 0)
     return (NULL);
+
+  /* tcache fast path: no mutex, no slab walk (inlined) */
+  if (size <= SMALL_BLOCK_MAX)
+    {
+      bin = (size <= TINY_BLOCK_MAX) ? (int)((size - 1) / MIN_ALIGNMENT)
+                                     : (int)(MAX_TINY_CLASSES + (size - 1) / MIN_ALIGNMENT);
+      if (g_tcache_counts[bin])
+        {
+          ptr = g_tcache_bins[bin];
+          g_tcache_bins[bin] = *(void **)ptr;
+          g_tcache_counts[bin]--;
+          return (ptr);
+        }
+    }
+
   pthread_mutex_lock(&g_malloc_mutex);
 
   if (size <= TINY_BLOCK_MAX)

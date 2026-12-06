@@ -1,35 +1,12 @@
 /* ************************************************************************** */
-/*                                                                            */
-/*                        ______                                              */
-/*                     .-"      "-.                                           */
-/*                    /            \                                          */
-/*        _          |              |          _                              */
-/*       ( \         |,  .-.  .-.  ,|         / )                             */
-/*        > "=._     | )(__/  \__)( |     _.=" <                              */
-/*       (_/"=._"=._ |/     /\     \| _.="_.="\_)                             */
-/*              "=._ (_     ^^     _)"_.="                                    */
-/*                  "=\__|IIIIII|__/="                                        */
-/*                 _.="| \IIIIII/ |"=._                                       */
-/*       _     _.="_.="\          /"=._"=._     _                             */
-/*      ( \_.="_.="     `--------`     "=._"=._/ )                            */
-/*       > _.="                            "=._ <                             */
-/*      (_/                                    \_)                            */
-/*                                                                            */
-/*      Filename: sea_strcpy.c                                                */
-/*      By: espadara <espadara@pirate.capn.gg>                                */
-/*      Created: 2025/08/26 23:20:19 by espadara                              */
-/*      Updated: 2025/08/26 23:26:13 by espadara                              */
-/*                                                                            */
+/*  sea_strcpy.c — SIMD strlen + SIMD copy                                     */
 /* ************************************************************************** */
 
 #include "sea_core.h"
 
 char	*sea_strcpy(char *dest, const char *src)
 {
-  char *d = dest;
+	size_t len = sea_strlen(src) + 1;
 
-  while (*src)
-    *d++ = *src++;
-  *d = 0;
-  return (dest);
+	return (sea_memcpy_fast(dest, src, len));
 }

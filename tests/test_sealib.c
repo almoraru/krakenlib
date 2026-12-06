@@ -380,9 +380,9 @@ int main(void)
     for (int i = 0; i < num_tests; i++) {
         const char *s = tests[i].string;
         int c = tests[i].character;
-        char *real_chr = strchr(s, c);
+        const char *real_chr = strchr(s, c);
         char *seal_chr = sea_strchr(s, c);
-        char *real_rchr = strrchr(s, c);
+        const char *real_rchr = strrchr(s, c);
         char *seal_rchr = sea_strrchr(s, c);
 
         printf("strchr(\"%s\", '%c'): -> %s | ", s, c, (real_chr == seal_chr) ? "OK" : "FAIL");
@@ -407,7 +407,7 @@ int main(void)
 
     for (int i = 0; i < num_tests; i++)
     {
-        char *real_result = strstr(tests[i].haystack, tests[i].needle);
+        const char *real_result = strstr(tests[i].haystack, tests[i].needle);
         char *seal_result = sea_strstr(tests[i].haystack, tests[i].needle);
 
         printf("Test: strstr(\"%s\", \"%s\") | Result: \"%s\" -> %s\n",
@@ -528,7 +528,7 @@ puts("\n---STRCMP---");
 
     for (int i = 0; i < num_tests; i++)
     {
-        void *real_result = memchr(tests[i].mem_block, tests[i].char_to_find, tests[i].size);
+        const void *real_result = memchr(tests[i].mem_block, tests[i].char_to_find, tests[i].size);
         void *seal_result = sea_memchr((void *)tests[i].mem_block, tests[i].char_to_find, tests[i].size);
 
         printf("Test: %-18s (char: '%c', n: %zu) -> %s\n",

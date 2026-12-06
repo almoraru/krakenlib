@@ -101,12 +101,23 @@ char	*sea_itoa(int n);
 char	*sea_strmapi(char const *s, char (*f)(unsigned int, char));
 void	sea_striteri(char *s, void (*f)(unsigned int, char *));
 char	*sea_strtok(char *str, const char *delim);
+char	*sea_strtok_r(char *str, const char *delim, char **saveptr);
+char	*sea_strndup(const char *s, size_t n);
+char	*sea_strcat(char *dst, const char *src);
+char	*sea_strncat(char *dst, const char *src, size_t n);
+int	sea_strcasecmp(const char *s1, const char *s2);
+int	sea_strncasecmp(const char *s1, const char *s2, size_t n);
+int	sea_strequ(const char *s1, const char *s2);
+int	sea_strnequ(const char *s1, const char *s2, size_t n);
+void	sea_strclr(char *s);
+void	sea_strdel(char **as);
 
 /* MEMORY */
 void	*sea_memset(void *s, int c, size_t n);
 void	*sea_memcpy(void *dest, const void *src, size_t n);
 void	*sea_memmove(void *dest, const void *src, size_t n);
 void	*sea_memchr(const void *s, int c, size_t n);
+void	*sea_memccpy(void *dst, const void *src, int c, size_t n);
 int	sea_memcmp(const void *s1, const void *s2, size_t n);
 t_mem	*sea_arena_init(size_t size);
 void	*sea_arena_alloc(t_mem *arena, size_t size);
@@ -121,8 +132,26 @@ double	sea_atof(const char *str);
 /* INPUT - OUTPUT  */
 void	sea_putchar_fd(char c, int fd);
 void	sea_putstr_fd(char const *s, int fd);
+void	sea_putstr(const char *s);
 void	sea_putendl_fd(char *s, int fd);
 void	sea_putnbr_fd(int n, int fd);
+
+/* BIT TWIDDLING */
+int	sea_popcount(uint64_t v);
+int	sea_clz64(uint64_t v);
+int	sea_ctz64(uint64_t v);
+uint16_t	sea_bswap16(uint16_t v);
+uint32_t	sea_bswap32(uint32_t v);
+uint64_t	sea_bswap64(uint64_t v);
+
+/* SCALARS */
+long	sea_max(long a, long b);
+long	sea_min(long a, long b);
+long	sea_abs(long v);
+
+/* HASHING */
+uint32_t	sea_fnv1a_32(const void *data, size_t len);
+uint64_t	sea_fnv1a_64(const void *data, size_t len);
 
 /* LISTS  */
 t_list	*sea_lstnew(void *content);

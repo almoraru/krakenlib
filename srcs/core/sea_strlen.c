@@ -1,61 +1,78 @@
 /* ************************************************************************** */
-/*                                                                            */
-/*                        ______                                              */
-/*                     .-"      "-.                                           */
-/*                    /            \                                          */
-/*        _          |              |          _                              */
-/*       ( \         |,  .-.  .-.  ,|         / )                             */
-/*        > "=._     | )(__/  \__)( |     _.=" <                              */
-/*       (_/"=._"=._ |/     /\     \| _.="_.="\_)                             */
-/*              "=._ (_     ^^     _)"_.="                                    */
-/*                  "=\__|IIIIII|__/="                                        */
-/*                 _.="| \IIIIII/ |"=._                                       */
-/*       _     _.="_.="\          /"=._"=._     _                             */
-/*      ( \_.="_.="     `--------`     "=._"=._/ )                            */
-/*       > _.="                            "=._ <                             */
-/*      (_/                                    \_)                            */
-/*                                                                            */
-/*      Filename: sea_strlen.c                                                */
-/*      By: espadara <espadara@pirate.capn.gg>                                */
-/*      Created: 2025/08/26 13:41:00 by espadara                              */
-/*      Updated: 2025/11/23 17:25:13 by espadara                              */
-/*                                                                            */
+/*  sea_strlen.c — SSE2 baseline / AVX2 via target_clones, 4x unrolled         */
 /* ************************************************************************** */
 
 #include "sea_core.h"
 
+#ifdef __AVX2__
+# define SEA_VEC 32
+#else
+# define SEA_VEC 16
+#endif
+
+__attribute__((target_clones("avx2", "default")))
 size_t	sea_strlen(const char *s)
 {
-  const char      *char_ptr;
-  const __m128i   *longword_ptr;
-  __m128i         longword;
-  __m128i         zero;
-  unsigned int    mask;
+	const char	*p = s;
+	unsigned int m;
 
-    // Align to 16-byte boundary
-    char_ptr = s;
-    while (((uintptr_t)char_ptr & 15) != 0)
-    {
-        if (*char_ptr == '\0')
-            return (char_ptr - s);
-        char_ptr++;
-    }
+	while ((uintptr_t)p & (SEA_VEC - 1))
+	{
+		if (*p == '\0')
+			return ((size_t)(p - s));
+		p++;
+	}
+#ifdef __AVX2__
+	{
+		const __m256i	*v = (const __m256i *)p;
+		__m256i			z = _mm256_setzero_si256();
 
-    // 2. SIMD Loop (16 bytes at a time)
-    longword_ptr = (const __m128i *)char_ptr;
-    zero = _mm_setzero_si128();
+		while (1)
+		{
+			m = (unsigned int)_mm256_movemask_epi8(
+				_mm256_cmpeq_epi8(_mm256_load_si256(v + 0), z));
+			if (m)
+				return ((size_t)((const char *)(v + 0) - s + __builtin_ctz(m)));
+			m = (unsigned int)_mm256_movemask_epi8(
+				_mm256_cmpeq_epi8(_mm256_load_si256(v + 1), z));
+			if (m)
+				return ((size_t)((const char *)(v + 1) - s + __builtin_ctz(m)));
+			m = (unsigned int)_mm256_movemask_epi8(
+				_mm256_cmpeq_epi8(_mm256_load_si256(v + 2), z));
+			if (m)
+				return ((size_t)((const char *)(v + 2) - s + __builtin_ctz(m)));
+			m = (unsigned int)_mm256_movemask_epi8(
+				_mm256_cmpeq_epi8(_mm256_load_si256(v + 3), z));
+			if (m)
+				return ((size_t)((const char *)(v + 3) - s + __builtin_ctz(m)));
+			v += 4;
+		}
+	}
+#else
+	{
+		const __m128i	*v = (const __m128i *)p;
+		__m128i			z = _mm_setzero_si128();
 
-    while (1)
-    {
-        // Load 16 bytes from memory2
-        longword = _mm_load_si128(longword_ptr);
-        // Compare bytes against zero. Result is 0xFF where match, 0x00 otherwise.
-        longword = _mm_cmpeq_epi8(longword, zero);
-        mask = _mm_movemask_epi8(longword);
-
-        if (mask != 0)
-            return ((char *)longword_ptr - s + __builtin_ctz(mask));
-
-        longword_ptr++;
-    }
+		while (1)
+		{
+			m = (unsigned int)_mm_movemask_epi8(
+				_mm_cmpeq_epi8(_mm_load_si128(v + 0), z));
+			if (m)
+				return ((size_t)((const char *)(v + 0) - s + __builtin_ctz(m)));
+			m = (unsigned int)_mm_movemask_epi8(
+				_mm_cmpeq_epi8(_mm_load_si128(v + 1), z));
+			if (m)
+				return ((size_t)((const char *)(v + 1) - s + __builtin_ctz(m)));
+			m = (unsigned int)_mm_movemask_epi8(
+				_mm_cmpeq_epi8(_mm_load_si128(v + 2), z));
+			if (m)
+				return ((size_t)((const char *)(v + 2) - s + __builtin_ctz(m)));
+			m = (unsigned int)_mm_movemask_epi8(
+				_mm_cmpeq_epi8(_mm_load_si128(v + 3), z));
+			if (m)
+				return ((size_t)((const char *)(v + 3) - s + __builtin_ctz(m)));
+			v += 4;
+		}
+	}
+#endif
 }

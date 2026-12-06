@@ -45,14 +45,24 @@ int	sea_printf(const char *format, ...){
   t_sea_state state;
 
   init_handlers();
-  sea_bzero(&state, sizeof(state));
+  /* init only the scalar fields — the 8KB of buffers need no zeroing */
+  state.buf_pos = 0;
+  state.conv_pos = 0;
+  state.total_len = 0;
+  state.flags.bits = 0;
+  state.flags.width = 0;
+  state.flags.precision = 0;
+  state.flags.len_mod = LEN_NONE;
   va_start(state.args, format);
   while (*format)
     {
       if (*format == '%')
         {
             format++;
-            sea_memset(&state.flags, 0, sizeof(t_flags));
+            state.flags.bits = 0;
+            state.flags.width = 0;
+            state.flags.precision = 0;
+            state.flags.len_mod = LEN_NONE;
             sea_parse_flags(&format, &state);
             sea_parse_length(&format, &state);
             unsigned char c = (unsigned char)*format;
@@ -68,8 +78,12 @@ int	sea_printf(const char *format, ...){
 
             if (*format) format++;
         } else {
-        sea_putchar_buf(&state, *format);
-        format++;
+        /* literal run: emit up to the next '%' in one buffered copy */
+        const char *run = format;
+        const char *end = sea_strchr(format, '%');
+        size_t run_len = end ? (size_t)(end - run) : sea_strlen(run);
+        sea_putstr_buf(&state, run, run_len);
+        format += run_len;
       }
     }
   sea_state_flush(&state);

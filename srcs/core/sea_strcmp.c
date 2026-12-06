@@ -1,90 +1,90 @@
 /* ************************************************************************** */
-/*                                                                            */
-/*                        ______                                              */
-/*                     .-"      "-.                                           */
-/*                    /            \                                          */
-/*        _          |              |          _                              */
-/*       ( \         |,  .-.  .-.  ,|         / )                             */
-/*        > "=._     | )(__/  \__)( |     _.=" <                              */
-/*       (_/"=._"=._ |/     /\     \| _.="_.="\_)                             */
-/*              "=._ (_     ^^     _)"_.="                                    */
-/*                  "=\__|IIIIII|__/="                                        */
-/*                 _.="| \IIIIII/ |"=._                                       */
-/*       _     _.="_.="\          /"=._"=._     _                             */
-/*      ( \_.="_.="     `--------`     "=._"=._/ )                            */
-/*       > _.="                            "=._ <                             */
-/*      (_/                                    \_)                            */
-/*                                                                            */
-/*      Filename: sea_strcmp.c                                                */
-/*      By: espadara <espadara@pirate.capn.gg>                                */
-/*      Created: 2025/08/27 23:06:03 by espadara                              */
-/*      Updated: 2025/11/23 17:25:26 by espadara                              */
-/*                                                                            */
+/*  sea_strcmp.c — SSE2 baseline / AVX2 via target_clones, 4x unrolled,        */
+/*  bitwise first-diff location                                               */
 /* ************************************************************************** */
 
 #include "sea_core.h"
 
+#ifdef __AVX2__
+# define SEA_VEC 32
+# define SEA_ALL 0xFFFFFFFFu
+# define SCMP_BLOCK(k) do { \
+	mask_eq = (unsigned int)_mm256_movemask_epi8(_mm256_cmpeq_epi8( \
+		_mm256_load_si256(v1 + k), _mm256_load_si256(v2 + k))); \
+	mask_zero = (unsigned int)_mm256_movemask_epi8( \
+		_mm256_cmpeq_epi8(_mm256_load_si256(v1 + k), zero)); \
+	m = (~mask_eq | mask_zero) & SEA_ALL; \
+	if (m) { \
+		i = __builtin_ctz(m); \
+		return (((const unsigned char *)(v1 + k))[i] \
+			- ((const unsigned char *)(v2 + k))[i]); \
+	} \
+} while (0)
+#else
+# define SEA_VEC 16
+# define SEA_ALL 0xFFFFu
+# define SCMP_BLOCK(k) do { \
+	mask_eq = (unsigned int)_mm_movemask_epi8(_mm_cmpeq_epi8( \
+		_mm_load_si128(v1 + k), _mm_load_si128(v2 + k))); \
+	mask_zero = (unsigned int)_mm_movemask_epi8( \
+		_mm_cmpeq_epi8(_mm_load_si128(v1 + k), zero)); \
+	m = (~mask_eq | mask_zero) & SEA_ALL; \
+	if (m) { \
+		i = __builtin_ctz(m); \
+		return (((const unsigned char *)(v1 + k))[i] \
+			- ((const unsigned char *)(v2 + k))[i]); \
+	} \
+} while (0)
+#endif
+
+__attribute__((target_clones("avx2", "default")))
 int	sea_strcmp(const char *s1, const char *s2)
 {
-    // Optimization Strategy:
-    // Standard libc often loads chunks and checks for \0 and diff simultaneously.
-    // To reuse our fast memcmp, we can cheat slightly for aligned comparisons,
-    // but the safest portable way using our existing tools is:
-    // 1. For very short strings, overhead of strlen calls might not be worth it.
-    // But for benchmarks with long strings, this is a win.
-    // Option A: Just use sea_memcmp safely?
-    // We don't know the safe length. We must loop.
-    // BUT we can write a dedicated SIMD loop that checks for \0 AND diff.
+	const unsigned char	*p1 = (const unsigned char *)s1;
+	const unsigned char	*p2 = (const unsigned char *)s2;
+	unsigned int		mask_eq;
+	unsigned int		mask_zero;
+	unsigned int		m;
+	int					i;
 
-    const unsigned char *p1 = (const unsigned char *)s1;
-    const unsigned char *p2 = (const unsigned char *)s2;
-    __m128i v1, v2, zero;
-    unsigned int mask_zero, mask_eq;
+	while ((uintptr_t)p1 & (SEA_VEC - 1))
+	{
+		if (*p1 != *p2 || *p1 == '\0')
+			return (*p1 - *p2);
+		p1++;
+		p2++;
+	}
+#ifdef __AVX2__
+	{
+		const __m256i	*v1 = (const __m256i *)p1;
+		const __m256i	*v2 = (const __m256i *)p2;
+		__m256i			zero = _mm256_setzero_si256();
 
-    // Check alignment (optional but good) or handle small strings
-    // Loop until aligned or difference found or end
-    while (((uintptr_t)p1 & 15) != 0)
-    {
-        if (*p1 != *p2 || *p1 == '\0')
-            return (*p1 - *p2);
-        p1++;
-        p2++;
-    }
-    zero = _mm_setzero_si128();
-    while (1)
-    {
-        // Load 16 bytes
-        v1 = _mm_loadu_si128((const __m128i *)p1);
-        v2 = _mm_loadu_si128((const __m128i *)p2);
+		while (1)
+		{
+			SCMP_BLOCK(0);
+			SCMP_BLOCK(1);
+			SCMP_BLOCK(2);
+			SCMP_BLOCK(3);
+			v1 += 4;
+			v2 += 4;
+		}
+	}
+#else
+	{
+		const __m128i	*v1 = (const __m128i *)p1;
+		const __m128i	*v2 = (const __m128i *)p2;
+		__m128i			zero = _mm_setzero_si128();
 
-        // Check for Null Terminator in v1
-        // 0xFF where bytes are zero
-        __m128i cmp_zero = _mm_cmpeq_epi8(v1, zero);
-        mask_zero = _mm_movemask_epi8(cmp_zero);
-
-        // Check for Equality
-        // 0xFF where bytes are equal
-        __m128i cmp_eq = _mm_cmpeq_epi8(v1, v2);
-        mask_eq = _mm_movemask_epi8(cmp_eq);
-
-        if (mask_eq != 0xFFFF || mask_zero != 0)
-        {
-            // We found a difference OR a null terminator.
-            // We must find which one happened *first*.
-            // Iterate the 16 bytes to find the exact spot
-            // (We could use bit twiddling, but a loop of 16 is fast enough here
-            // since this branch is only taken once at the end).
-            const unsigned char *c1 = (const unsigned char *)&v1;
-            const unsigned char *c2 = (const unsigned char *)&v2;
-
-            for (int i = 0; i < 16; i++)
-            {
-                if (c1[i] != c2[i] || c1[i] == '\0')
-                    return (c1[i] - c2[i]);
-            }
-        }
-
-        p1 += 16;
-        p2 += 16;
-    }
+		while (1)
+		{
+			SCMP_BLOCK(0);
+			SCMP_BLOCK(1);
+			SCMP_BLOCK(2);
+			SCMP_BLOCK(3);
+			v1 += 4;
+			v2 += 4;
+		}
+	}
+#endif
 }

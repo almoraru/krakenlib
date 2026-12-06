@@ -1,25 +1,5 @@
 /* ************************************************************************** */
-/*                                                                            */
-/*                        ______                                              */
-/*                     .-"      "-.                                           */
-/*                    /            \                                          */
-/*        _          |              |          _                              */
-/*       ( \         |,  .-.  .-.  ,|         / )                             */
-/*        > "=._     | )(__/  \__)( |     _.=" <                              */
-/*       (_/"=._"=._ |/     /\     \| _.="_.="\_)                             */
-/*              "=._ (_     ^^     _)"_.="                                    */
-/*                  "=\__|IIIIII|__/="                                        */
-/*                 _.="| \IIIIII/ |"=._                                       */
-/*       _     _.="_.="\          /"=._"=._     _                             */
-/*      ( \_.="_.="     `--------`     "=._"=._/ )                            */
-/*       > _.="                            "=._ <                             */
-/*      (_/                                    \_)                            */
-/*                                                                            */
-/*      Filename: free.c                                                      */
-/*      By: espadara <espadara@pirate.capn.gg>                                */
-/*      Created: 2025/11/22 12:08:27 by espadara                              */
-/*      Updated: 2025/11/23 17:56:48 by espadara                              */
-/*                                                                            */
+/*  free.c — tcache fast path, O(1) slab find, large-block cache              */
 /* ************************************************************************** */
 
 #include "sea_malloc.h"
@@ -53,81 +33,75 @@ static void free_slab_block(t_slab *slab, void *ptr, int type, int class_idx)
       if (slab->next)
         slab->next->prev = slab->prev;
 
-      size_t zone_size = (type == 0) ? TINY_ZONE_SIZE : SMALL_ZONE_SIZE;
-      munmap(slab, zone_size);
+      munmap(slab->map_base, slab->map_len);
     }
 }
 
-static bool free_large(void *ptr)
+static bool free_large(t_slab *slab)
 {
-  t_slab *slab = g_heap.large;
-  void *data_start;
+  // Unlink from active list
+  if (slab->prev)
+    slab->prev->next = slab->next;
+  else
+    g_heap.large = slab->next;
+  if (slab->next)
+    slab->next->prev = slab->prev;
 
-  while (slab)
+  // CACHING LOGIC: keep hot large blocks mapped, bounded by count AND bytes
+  if (g_heap.cache_count < CACHE_SIZE
+      && g_heap.cache_bytes + slab->map_len <= LARGE_CACHE_MAX)
     {
-      data_start = (void *)(slab + 1);
-      if (ptr == data_start)
-        {
-          // Unlink from active list
-          if (slab->prev)
-            slab->prev->next = slab->next;
-          else
-            g_heap.large = slab->next;
-          if (slab->next)
-            slab->next->prev = slab->prev;
-
-          // CACHING LOGIC
-          if (g_heap.cache_count < CACHE_SIZE)
-          {
-            slab->prev = NULL;
-            // Add to cache list head
-            slab->next = g_heap.cache_large;
-            if (g_heap.cache_large)
-              g_heap.cache_large->prev = slab;
-            g_heap.cache_large = slab;
-            g_heap.cache_count++;
-          }
-          else
-            {
-              // Cache full, really unmap
-              size_t total_size = slab->block_size + sizeof(t_slab);
-              // Re-align to page size just to be safe for munmap length
-              total_size = (total_size + (PAGE_SIZE - 1)) & ~(PAGE_SIZE - 1);
-              munmap(slab, total_size);
-          }
-          return (true);
-        }
-      slab = slab->next;
+      slab->prev = NULL;
+      // Add to cache list head
+      slab->next = g_heap.cache_large;
+      if (g_heap.cache_large)
+        g_heap.cache_large->prev = slab;
+      g_heap.cache_large = slab;
+      g_heap.cache_count++;
+      g_heap.cache_bytes += slab->map_len;
     }
-  return (false);
+  else
+    {
+      munmap(slab->map_base, slab->map_len);
+    }
+  return (true);
 }
 
 __attribute__((visibility("default")))
 void sea_free(void *ptr)
 {
   t_slab  *slab;
-  int     type = 0;
+  int     type = -1;
   int     class_idx = 0;
+  int     bin;
 
   if (!ptr)
     return;
 
-  pthread_mutex_lock(&g_malloc_mutex);
+  /* O(1) slab lookup via zone-aligned mask (no list walk) */
+  slab = fast_find_slab(ptr, &type, &class_idx);
+  if (!slab)
+    return;
 
-  slab = find_slab_by_ptr(ptr, &type);
-  if (slab)
+  if (type == 2)
     {
-      // Reverse engineer the class index from block_size
-      // Size 32 -> (32 / 16) - 1 = Index 1
-      class_idx = (slab->block_size / MIN_ALIGNMENT) - 1;
-      free_slab_block(slab, ptr, type, class_idx);
+      pthread_mutex_lock(&g_malloc_mutex);
+      free_large(slab);
       pthread_mutex_unlock(&g_malloc_mutex);
       return;
     }
-  if (free_large(ptr))
+
+  /* tcache fast path: no mutex (inlined) */
+  bin = (type == 0) ? class_idx : (MAX_TINY_CLASSES + class_idx);
+  if (g_tcache_counts[bin] < TCACHE_DEPTH)
     {
-      pthread_mutex_unlock(&g_malloc_mutex);
+      *(void **)ptr = g_tcache_bins[bin];
+      g_tcache_bins[bin] = ptr;
+      g_tcache_counts[bin]++;
       return;
     }
+
+  pthread_mutex_lock(&g_malloc_mutex);
+  free_slab_block(slab, ptr, type, class_idx);
   pthread_mutex_unlock(&g_malloc_mutex);
 }

@@ -25,7 +25,7 @@
 
 # 🐙 KRAKENLIB - The Unified Pirate Library 🐙
 CC = gcc
-FLAGS = -Wall -Wextra -Werror -O3 -march=native -msse2 -fPIC -g
+FLAGS = -Wall -Wextra -Werror -O3 -march=native -msse2 -fPIC -g -MMD -MP
 AR = ar rcs
 RM = rm -rf
 
@@ -82,6 +82,7 @@ TEST_PRINTF = $(TEST_DIR)test_printf.c
 TEST_GNL = $(TEST_DIR)test_gnl.c
 TEST_MALLOC = $(TEST_DIR)test_malloc.c
 TEST_ALL = $(TEST_DIR)test_all.c
+TEST_REGRESSION = $(TEST_DIR)test_regression.c
 BENCHMARK_SRC = $(TEST_DIR)benchmark.c
 
 # Test executables
@@ -91,6 +92,7 @@ TEST_PRINTF_BIN = test_printf
 TEST_GNL_BIN = test_gnl
 TEST_MALLOC_BIN = test_malloc
 TEST_ALL_BIN = test_runner
+TEST_REGRESSION_BIN = test_regression
 BENCHMARK_BIN = benchmark
 
 # ============================================================================ #
@@ -136,6 +138,8 @@ $(OBJ_PATH)%.o: $(SRCS_PATH)%.c
 	@echo -e "$(YELLOW)⚡ Compiling: $(notdir $<)$(NC)"
 	@$(CC) $(FLAGS) $(INC) -c $< -o $@
 
+-include $(ALL_OBJS:.o=.d)
+
 shared: $(NAME_SO)
 
 clean:
@@ -144,7 +148,7 @@ clean:
 
 fclean: clean
 	@$(RM) $(NAME) $(NAME_SO)
-	@$(RM) $(TEST_SEALIB_BIN) $(TEST_ARENA_BIN) $(TEST_PRINTF_BIN) $(TEST_GNL_BIN) $(TEST_MALLOC_BIN) $(TEST_ALL_BIN)
+	@$(RM) $(TEST_SEALIB_BIN) $(TEST_ARENA_BIN) $(TEST_PRINTF_BIN) $(TEST_GNL_BIN) $(TEST_MALLOC_BIN) $(TEST_ALL_BIN) $(TEST_REGRESSION_BIN) $(BENCHMARK_BIN)
 	@echo -e "$(RED)🗑️  All build artifacts removed.$(NC)"
 
 re: fclean all
@@ -162,7 +166,7 @@ test: all
 	@echo -e "$(GREEN)✅ Quick tests complete!$(NC)"
 
 # Full test suite - compiles and runs ALL tests
-test-all: all test-sealib test-arena test-printf test-gnl test-malloc
+test-all: all test-sealib test-arena test-printf test-gnl test-malloc test-regression
 	@echo -e "$(GREEN)"
 	@echo -e "🐙 ============================================== 🐙"
 	@echo -e "       🎉 ALL KRAKENLIB TESTS PASSED! 🎉"
@@ -206,6 +210,12 @@ test-malloc: all
 	@echo -e "$(GREEN)✅ Malloc module tests passed!$(NC)"
 	@echo ""
 
+test-regression: all
+	@echo -e "$(BLUE)🛡️  Running regression suite...$(NC)"
+	@$(CC) $(FLAGS) $(INC) $(TEST_REGRESSION) $(NAME) -lbsd -lm -lpthread -o $(TEST_REGRESSION_BIN)
+	@./$(TEST_REGRESSION_BIN)
+	@echo -e "$(GREEN)✅ Regression suite passed!$(NC)"
+
 
 benchmark: all
 	@echo -e "$(BLUE)⚡ Building Benchmark Suite...$(NC)"
@@ -231,7 +241,8 @@ help:
 	@echo -e ""
 	@echo -e "$(YELLOW)Test targets:$(NC)"
 	@echo -e "  make test         - Run quick test suite"
-	@echo -e "  make test-all     - Run ALL module tests"
+	@echo -e "  make test-all     - Run ALL module tests + regression suite"
+	@echo -e "  make test-regression - Run assertion-based regression suite only"
 	@echo -e "  make test-sealib  - Test core utilities"
 	@echo -e "  make test-arena   - Test arena allocator"
 	@echo -e "  make test-printf  - Test printf module"
@@ -240,4 +251,4 @@ help:
 	@echo -e ""
 	@echo -e "$(CYAN)⚓ Release the Kraken! ⚓$(NC)"
 
-.PHONY: all clean fclean re test test-all test-sealib test-arena test-printf test-gnl test-malloc shared banner help benchmark run-benchmark
+.PHONY: all clean fclean re test test-all test-sealib test-arena test-printf test-gnl test-malloc test-regression shared banner help benchmark run-benchmark
